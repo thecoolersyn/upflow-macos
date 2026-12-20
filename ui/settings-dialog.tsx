@@ -2,7 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import * as Switch from "@radix-ui/react-switch";
 import { LoaderCircle, Minus, Monitor, Moon, Plus, Sun, X } from "lucide-react";
 import { useRef, useState, type FocusEvent } from "react";
-import { desktop, failure, type Settings } from "./api";
+import { desktop, failure, isMac, type Settings } from "./api";
 import { Button, closeAndFocus } from "./components";
 
 const themes = [
@@ -248,7 +248,7 @@ export function SettingsDialog({
                 <div className="setting-copy">
                   <span className="setting-label">FFmpeg executable</span>
                   <span className="setting-value" title={draft.ffmpegPath ?? undefined}>
-                    {draft.ffmpegPath ?? "Bundled FFmpeg"}
+                    {draft.ffmpegPath ?? (isMac ? "System FFmpeg" : "Bundled FFmpeg")}
                   </span>
                 </div>
                 <div className="setting-actions">
@@ -259,7 +259,7 @@ export function SettingsDialog({
                       disabled={busy}
                       onClick={() => update("ffmpegPath", null)}
                     >
-                      Use bundled
+                      {isMac ? "Use default" : "Use bundled"}
                     </Button>
                   )}
                   <Button className="compact" disabled={busy} onClick={() => void choose("ffmpegPath")}>

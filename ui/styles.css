@@ -179,6 +179,12 @@ svg {
   width: 17px;
   height: 17px;
 }
+:root[data-platform="macos"] .titlebar {
+  padding-left: 80px;
+}
+:root[data-platform="macos"] .window-actions {
+  margin-right: 8px;
+}
 
 .workspace {
   flex: 1;

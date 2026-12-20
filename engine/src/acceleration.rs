@@ -1,15 +1,26 @@
 use crate::{process, Error, Media, Settings, Tools};
-use std::path::Path;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
+};
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
+#[cfg(windows)]
 const HARDWARE_DECODERS: [&str; 2] = ["d3d11va", "cuda"];
+#[cfg(target_os = "macos")]
+const HARDWARE_DECODERS: [&str; 1] = ["videotoolbox"];
+#[cfg(not(any(windows, target_os = "macos")))]
+const HARDWARE_DECODERS: [&str; 0] = [];
 
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Copy)]
 pub(crate) enum GpuEncoder {
     Nvenc,
     Amf,
     MediaFoundation,
+    VideoToolbox,
 }
 
 impl GpuEncoder {
@@ -18,10 +29,11 @@ impl GpuEncoder {
             Self::Nvenc => "h264_nvenc",
             Self::Amf => "h264_amf",
             Self::MediaFoundation => "h264_mf",
+            Self::VideoToolbox => "h264_videotoolbox",
         }
     }
 
-    pub(crate) fn configure(self, command: &mut Command, level: &str, cuda_frames: bool) {
+    pub(crate) fn configure(self, command: &mut Command, level: &str, hardware_frames: bool) {
         command.args(["-c:v", self.name()]);
         match self {
             Self::Nvenc => {
@@ -31,7 +43,7 @@ impl GpuEncoder {
                     "-level:v",
                     level,
                     "-pix_fmt",
-                    if cuda_frames { "cuda" } else { "yuv420p" },
+                    if hardware_frames { "cuda" } else { "yuv420p" },
                     "-preset",
                     "p6",
                     "-tune",
@@ -85,6 +97,23 @@ impl GpuEncoder {
                     "2",
                 ]);
             }
+            Self::VideoToolbox => {
+                // the Apple media engine takes hardware frames straight from the decoder
+                // when the source is 8 bit, everything else is uploaded as nv12
+                command.args([
+                    "-profile:v",
+                    "high",
+                    "-level:v",
+                    level,
+                    "-allow_sw",
+                    "0",
+                    "-prio_speed",
+                    "1",
+                ]);
+                if !hardware_frames {
+                    command.args(["-pix_fmt", "nv12"]);
+                }
+            }
         }
     }
 }
@@ -105,7 +134,7 @@ impl Acceleration {
             decoders: Vec::new(),
             encoders: Vec::new(),
         };
-        if !cfg!(windows) {
+        if !cfg!(any(windows, target_os = "macos")) {
             return Ok(acceleration);
         }
         if settings.gpu_decoding
@@ -123,17 +152,23 @@ impl Acceleration {
         }
         if settings.gpu_encoding {
             let list = ffmpeg_list(&tools.ffmpeg, "-encoders", cancel).await?;
-            acceleration.encoders = [
-                GpuEncoder::Nvenc,
-                GpuEncoder::Amf,
-                GpuEncoder::MediaFoundation,
-            ]
-            .into_iter()
-            .filter(|encoder| {
-                list.lines()
-                    .any(|line| line.split_ascii_whitespace().nth(1) == Some(encoder.name()))
-            })
-            .collect();
+            let candidates: &[GpuEncoder] = if cfg!(windows) {
+                &[
+                    GpuEncoder::Nvenc,
+                    GpuEncoder::Amf,
+                    GpuEncoder::MediaFoundation,
+                ]
+            } else {
+                &[GpuEncoder::VideoToolbox]
+            };
+            acceleration.encoders = candidates
+                .iter()
+                .copied()
+                .filter(|encoder| {
+                    list.lines()
+                        .any(|line| line.split_ascii_whitespace().nth(1) == Some(encoder.name()))
+                })
+                .collect();
         }
         Ok(acceleration)
     }
@@ -142,7 +177,7 @@ impl Acceleration {
         &self,
         encoder: Option<GpuEncoder>,
     ) -> impl Iterator<Item = Option<&'static str>> + '_ {
-        let mut order = HARDWARE_DECODERS;
+        let mut order = HARDWARE_DECODERS.to_vec();
         if matches!(encoder, Some(GpuEncoder::Nvenc)) {
             order.reverse();
         }
@@ -162,18 +197,44 @@ pub(crate) fn download_format(media: &Media) -> Option<&'static str> {
     }
 }
 
+// VideoToolbox tops out at H.264 level 5.2, which is what it reports even for 4K 120 fps
+pub(crate) fn video_toolbox_level(level: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") && matches!(level, "6.0" | "6.1" | "6.2") {
+        "5.2"
+    } else {
+        level
+    }
+}
+
+static FFMPEG_LISTS: OnceLock<Mutex<HashMap<(PathBuf, &'static str), String>>> = OnceLock::new();
+
 async fn ffmpeg_list(
     ffmpeg: &Path,
-    flag: &str,
+    flag: &'static str,
     cancel: &CancellationToken,
 ) -> Result<String, Error> {
+    let cache = FFMPEG_LISTS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(list) = cache
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&(ffmpeg.to_owned(), flag))
+    {
+        return Ok(list.clone());
+    }
     let output = process::capture(
         process::command(ffmpeg).args(["-hide_banner", flag]),
         cancel,
     )
     .await;
     match output {
-        Ok(list) if list.status.success() => Ok(String::from_utf8_lossy(&list.stdout).into_owned()),
+        Ok(list) if list.status.success() => {
+            let list = String::from_utf8_lossy(&list.stdout).into_owned();
+            cache
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .insert((ffmpeg.to_owned(), flag), list.clone());
+            Ok(list)
+        }
         Err(error) if error.code == "cancelled" => Err(error),
         _ => Ok(String::new()),
     }

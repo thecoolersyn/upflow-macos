@@ -1,6 +1,6 @@
 import { ArrowUpRight, Minus, Settings2, Square, SquaresSubtract, X } from "lucide-react";
 import { type RefObject } from "react";
-import { windowApi } from "./api";
+import { isMac, windowApi } from "./api";
 import { Button, Hint } from "./components";
 
 export function Titlebar({ version, settingsDisabled, onSettings, settingsButton, maximized, onAction }: {
@@ -31,29 +31,31 @@ export function Titlebar({ version, settingsDisabled, onSettings, settingsButton
             <Settings2 />
           </Button>
         </Hint>
-        <div className="caption-controls">
-          <button
-            className="caption-button"
-            aria-label="Minimize"
-            onClick={() => onAction(windowApi.minimize())}
-          >
-            <Minus />
-          </button>
-          <button
-            className="caption-button"
-            aria-label={maximized ? "Restore window" : "Maximize"}
-            onClick={() => onAction(windowApi.toggleMaximize())}
-          >
-            {maximized ? <SquaresSubtract /> : <Square />}
-          </button>
-          <button
-            className="caption-button"
-            aria-label="Close window"
-            onClick={() => onAction(windowApi.close())}
-          >
-            <X />
-          </button>
-        </div>
+        {!isMac && (
+          <div className="caption-controls">
+            <button
+              className="caption-button"
+              aria-label="Minimize"
+              onClick={() => onAction(windowApi.minimize())}
+            >
+              <Minus />
+            </button>
+            <button
+              className="caption-button"
+              aria-label={maximized ? "Restore window" : "Maximize"}
+              onClick={() => onAction(windowApi.toggleMaximize())}
+            >
+              {maximized ? <SquaresSubtract /> : <Square />}
+            </button>
+            <button
+              className="caption-button"
+              aria-label="Close window"
+              onClick={() => onAction(windowApi.close())}
+            >
+              <X />
+            </button>
+          </div>
+        )}
       </div>
     </header>
   );

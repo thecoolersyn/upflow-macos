@@ -1,5 +1,5 @@
 use crate::{
-    acceleration::{Acceleration, GpuEncoder},
+    acceleration::{video_toolbox_level, Acceleration, GpuEncoder},
     checkpoint::CheckpointKey,
     level::{find_level, level_for},
     media::{detect_patch, probe},
@@ -105,7 +105,8 @@ async fn encode(
         height: media.height,
     };
     let level = level_for(size, media.max_fps, bitrate_kbps)?;
-    let gpu_level = find_level(size, media.max_fps, bitrate_kbps, true).unwrap_or(level);
+    let gpu_level =
+        video_toolbox_level(find_level(size, media.max_fps, bitrate_kbps, true).unwrap_or(level));
     let time_base = encoder_time_base(&media, &job.tools, cancel).await?;
     let directory = output_directory(&job.source, job.directory.as_deref(), &job.settings)
         .expect("absolute video path has a parent")
@@ -416,7 +417,10 @@ impl Encoder<'_> {
             ));
         }
         let media = self.verify(target, frames, true, cancel).await?;
-        if matches!(encoder, GpuEncoder::Amf | GpuEncoder::MediaFoundation) {
+        if matches!(
+            encoder,
+            GpuEncoder::Amf | GpuEncoder::MediaFoundation | GpuEncoder::VideoToolbox
+        ) {
             verify_reordered_timestamps(&media, &self.job.tools, cancel).await?;
         }
         Ok(Encoded {

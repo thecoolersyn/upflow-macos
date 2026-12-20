@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { fileLabel, remainingLabel, sizeLabel } from "./format";
-import { desktop, defaults, failure, windowApi, type Settings } from "./api";
+import { desktop, defaults, failure, isMac, windowApi, type Settings } from "./api";
 import { ExportDetails } from "./export-details";
 import { LogDialog, Notifications, useNotifications } from "./feedback";
 import { ExtractScreen } from "./extract";
@@ -72,6 +72,13 @@ export function App() {
     }
   }
 
+  function recheckTools() {
+    void desktop.toolsMissing().then((missing) => {
+      setToolsMissing(missing);
+      if (!missing) queue.recheck();
+    }).catch((error: unknown) => notify(failure(error).message, "error"));
+  }
+
   async function pickVideos() {
     if (pickerOpen.current) return;
     pickerOpen.current = true;
@@ -116,7 +123,7 @@ export function App() {
         .catch(() => {});
     });
     const handleShortcut = (event: KeyboardEvent) => {
-      if (event.ctrlKey && event.key.toLowerCase() === "o" && !modalOpenRef.current) {
+      if ((isMac ? event.metaKey : event.ctrlKey) && event.key.toLowerCase() === "o" && !modalOpenRef.current) {
         event.preventDefault();
         void handlers.current.pick();
       }
@@ -272,10 +279,10 @@ export function App() {
                 <Play />
               </Button>
             </Hint>
-            <Hint label="Show in Explorer">
+            <Hint label={isMac ? "Show in Finder" : "Show in Explorer"}>
               <Button
                 variant="icon"
-                aria-label="Show in Explorer"
+                aria-label={isMac ? "Show in Finder" : "Show in Explorer"}
                 onClick={() => windowAction(desktop.openResult(output.path, true))}
               >
                 <FolderOpen />
@@ -332,7 +339,7 @@ export function App() {
       <div className="app">
         <Titlebar
           version={version}
-          settingsDisabled={queue.running || picking || toolsMissing}
+          settingsDisabled={queue.running || picking}
           onSettings={() => setSettingsOpen("general")}
           settingsButton={settingsButton}
           maximized={maximized}
@@ -356,7 +363,7 @@ export function App() {
         )}
 
         {toolsMissing ? (
-          <ExtractScreen />
+          <ExtractScreen onCheck={recheckTools} />
         ) : (
           <>
             <main className={queue.jobs.length ? "workspace" : "workspace is-empty"}>

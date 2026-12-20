@@ -791,3 +791,71 @@ async fn reports_why_audio_patch_was_skipped() {
         assert_eq!(output.audio_patch, expected);
     }
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+#[ignore = "requires a Mac with VideoToolbox and FFmpeg built with it"]
+async fn videotoolbox_export_patches_stereo_audio() {
+    let folder = tempfile::tempdir().unwrap();
+    let base = folder.path();
+    let tools = tools();
+    let input = base.join("accelerated.mp4");
+    run(Command::new(&tools.ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=1280x720:r=60:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=750:sample_rate=48000",
+            "-shortest",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-ac",
+            "2",
+        ])
+        .arg(&input));
+
+    let mut accelerated = job(&input, base, &tools);
+    accelerated.settings.gpu_decoding = true;
+    accelerated.settings.gpu_encoding = true;
+    let started = std::time::Instant::now();
+    let output = convert(accelerated, CancellationToken::new(), |_| {})
+        .await
+        .unwrap();
+    eprintln!(
+        "VideoToolbox exported 2s of 720p60 in {:.2}s",
+        started.elapsed().as_secs_f64()
+    );
+    assert_eq!(output.encoder, "h264_videotoolbox");
+    assert_eq!(output.decoder, "videotoolbox");
+    assert_eq!(output.audio_patch, AudioPatch::Applied);
+
+    let metadata = probe(&tools.ffprobe, &output.path, false);
+    let video = &metadata["streams"][0];
+    let audio = &metadata["streams"][1];
+    assert_eq!(video["codec_name"], "h264");
+    assert_eq!(video["profile"], "High");
+    assert_eq!(video["pix_fmt"], "yuv420p");
+    assert_eq!(video["nb_frames"], "120");
+    assert_eq!(audio["codec_name"], "aac");
+    assert_eq!(audio["profile"], "LC");
+    assert_eq!(audio["sample_rate"], "48000");
+    assert_eq!(audio["channel_layout"], "stereo");
+    assert!(
+        inspect(&output.path, &tools, &CancellationToken::new())
+            .await
+            .unwrap()
+            .already_patched
+    );
+}

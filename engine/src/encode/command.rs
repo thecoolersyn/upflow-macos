@@ -8,7 +8,13 @@ use std::path::Path;
 use tokio::process::Command;
 
 impl Encoder<'_> {
-    pub(super) fn command(&self, pass: Pass, decoder: Option<&str>, passlog: &Path, output: &Path) -> Command {
+    pub(super) fn command(
+        &self,
+        pass: Pass,
+        decoder: Option<&str>,
+        passlog: &Path,
+        output: &Path,
+    ) -> Command {
         let media = self.media;
         let settings = &self.job.settings;
         let mut command = process::command(&self.job.tools.ffmpeg);
@@ -30,27 +36,70 @@ impl Encoder<'_> {
             LOCAL_FORMATS,
             "-noautorotate",
         ]);
+        let hardware_format = decoder.and_then(|_| download_format(media));
+        let hardware_frames = {
+            #[cfg(windows)]
+            {
+                decoder == Some("cuda")
+                    && matches!(pass, Pass::GpuOutput(GpuEncoder::Nvenc))
+                    && hardware_format == Some("nv12")
+            }
+            #[cfg(target_os = "macos")]
+            {
+                decoder == Some("videotoolbox")
+                    && matches!(pass, Pass::GpuOutput(GpuEncoder::VideoToolbox))
+                    && hardware_format == Some("nv12")
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
+            {
+                let _ = (decoder, pass, hardware_format);
+                false
+            }
+        };
         if let Some(decoder) = decoder {
-            let surface = if decoder == "cuda" { "cuda" } else { "d3d11" };
-            command.args([
-                format!("-hwaccel:{}", media.video_index),
-                decoder.to_owned(),
-                format!("-hwaccel_output_format:{}", media.video_index),
-                surface.to_owned(),
-            ]);
+            #[cfg(windows)]
+            {
+                let surface = if decoder == "cuda" { "cuda" } else { "d3d11" };
+                command.args([
+                    format!("-hwaccel:{}", media.video_index),
+                    decoder.to_owned(),
+                    format!("-hwaccel_output_format:{}", media.video_index),
+                    surface.to_owned(),
+                ]);
+            }
+            #[cfg(target_os = "macos")]
+            {
+                command.args([
+                    format!("-hwaccel:{}", media.video_index),
+                    decoder.to_owned(),
+                ]);
+                if hardware_frames {
+                    command.args([
+                        format!("-hwaccel_output_format:{}", media.video_index),
+                        "videotoolbox_vld".to_owned(),
+                    ]);
+                }
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
+            {
+                let _ = decoder;
+            }
         }
         command
             .arg("-i")
             .arg(&media.path)
             .args(["-map", &format!("0:{}", media.video_index)]);
-        let hardware_format = decoder.and_then(|_| download_format(media));
-        let cuda_frames = decoder == Some("cuda")
-            && matches!(pass, Pass::GpuOutput(GpuEncoder::Nvenc))
-            && hardware_format == Some("nv12");
-        if let Some(format) = hardware_format.filter(|_| !cuda_frames) {
+        #[cfg(windows)]
+        if let Some(format) = hardware_format.filter(|_| !hardware_frames) {
             command
                 .arg("-vf")
                 .arg(format!("hwdownload,format={format}"));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            // VideoToolbox frames stay on the GPU for the hardware encoder;
+            // software encoders and 10 bit inputs let ffmpeg download them.
+            let _ = hardware_format;
         }
         if !matches!(pass, Pass::Analysis) {
             if let Some(index) = media.audio_index {
@@ -80,7 +129,7 @@ impl Encoder<'_> {
         ]);
         match pass {
             Pass::GpuOutput(encoder) => {
-                encoder.configure(&mut command, self.gpu_level, cuda_frames)
+                encoder.configure(&mut command, self.gpu_level, hardware_frames)
             }
             Pass::Analysis | Pass::SoftwareOutput => {
                 let number = if matches!(pass, Pass::Analysis) {
@@ -100,10 +149,29 @@ impl Encoder<'_> {
         if matches!(pass, Pass::Analysis) {
             command.args(["-an", "-f", "null", null_device()]);
         } else {
+            let reserve = moov_reserve(media);
             command
-                .args(["-movflags", "+faststart", "-f", "mp4"])
+                .args(["-moov_size", &reserve.to_string(), "-f", "mp4"])
                 .arg(output);
         }
         command
     }
+}
+
+// hold the index at the front of the file without a second pass over every media byte
+fn moov_reserve(media: &crate::Media) -> u64 {
+    let seconds = media.duration.max(0.0);
+    let estimated_frames = (seconds * media.max_fps.max(1.0)).ceil() as u64;
+    let video_samples = media
+        .frames
+        .map_or(estimated_frames, |frames| frames.max(estimated_frames));
+    let audio_samples = if media.audio_index.is_some() {
+        let sample_rate = u64::from(media.sample_rate.unwrap_or(48_000).max(48_000));
+        (seconds * sample_rate as f64 / 1024.0).ceil() as u64 + 4
+    } else {
+        0
+    };
+    // four byte sizes per sample plus the chunk and timing tables, with headroom
+    let needed = (video_samples + audio_samples) * 6 + 512 * 1024;
+    needed.clamp(256 * 1024, 512 * 1024 * 1024)
 }

@@ -57,6 +57,8 @@ export type Media = FrameSize & {
   container: string;
 };
 
+export const isMac = /Mac/i.test(navigator.userAgent);
+
 export type AudioPatch = "applied" | "noAudio" | "needsStereo" | "tooShort";
 export type Output = {
   path: string;
@@ -64,8 +66,8 @@ export type Output = {
   size: number;
   directory: string;
   audioPatch: AudioPatch;
-  encoder: "libx264" | "h264_nvenc" | "h264_amf" | "h264_mf";
-  decoder: "cpu" | "d3d11va" | "cuda";
+  encoder: "libx264" | "h264_nvenc" | "h264_amf" | "h264_mf" | "h264_videotoolbox";
+  decoder: "cpu" | "d3d11va" | "cuda" | "videotoolbox";
 };
 export type Progress = {
   pass: 1 | 2;
@@ -88,7 +90,7 @@ export function failure(error: unknown): Failure {
   return { code: "unexpected", message: "Something went wrong. Try again.", detail: String(error) };
 }
 
-// windows toast for a finished batch, only worth it when the app is in the background
+// notification for a finished batch, only worth it when the app is in the background
 export async function notifyExported(count: number) {
   try {
     let granted = await isPermissionGranted();
@@ -149,6 +151,10 @@ export const desktop = {
     }),
   chooseDirectory: () => open({ title: "Choose an output folder", directory: true }),
   chooseFFmpeg: () =>
-    open({ title: "Choose FFmpeg", filters: [{ name: "Executable", extensions: ["exe"] }] }),
+    open(
+      isMac
+        ? { title: "Choose FFmpeg" }
+        : { title: "Choose FFmpeg", filters: [{ name: "Executable", extensions: ["exe"] }] },
+    ),
   toolsMissing: () => invoke<boolean>("tools_missing"),
 };

@@ -110,7 +110,6 @@ async fn unavailable_gpu_retries_with_cpu() {
     let job = Conversion {
         source,
         directory: None,
-        frame_size: None,
         settings: Settings {
             threads: 2,
             ..Settings::default()
@@ -128,17 +127,11 @@ async fn unavailable_gpu_retries_with_cpu() {
         level: "4.2",
         gpu_level: "3.1",
         time_base: "demux",
-        filter: None,
-        filter_threads: 1,
         started: Instant::now(),
     };
     let target = ExportTarget {
         path: &directory.path().join("output.mp4"),
         directory: directory.path(),
-        frame_size: FrameSize {
-            width: media.width,
-            height: media.height,
-        },
     };
     let messages = Mutex::new(Vec::new());
     let report = |event| {

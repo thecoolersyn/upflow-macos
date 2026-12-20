@@ -68,32 +68,97 @@ impl Tools {
             .map_err(|e| Error::io(e, "missingTool", "Could not locate the video tools."))?;
         let executable_directory = executable.parent().expect("executable has a parent");
         let suffix = std::env::consts::EXE_SUFFIX;
-        let ffmpeg = settings
-            .ffmpeg_path
-            .clone()
-            .unwrap_or_else(|| executable_directory.join(format!("ffmpeg{suffix}")));
-        let sibling = ffmpeg.with_file_name(format!("ffprobe{suffix}"));
-        let ffprobe = if sibling.is_file() {
-            sibling
-        } else {
-            executable_directory.join(format!("ffprobe{suffix}"))
+        let ffmpeg_name = format!("ffmpeg{suffix}");
+        let ffprobe_name = format!("ffprobe{suffix}");
+        let directories = || {
+            let mut directories = vec![executable_directory.to_owned()];
+            #[cfg(target_os = "macos")]
+            {
+                if let Some(contents) = executable_directory.parent() {
+                    directories.push(contents.join("Resources"));
+                }
+                if let Some(path) = std::env::var_os("PATH") {
+                    directories.extend(std::env::split_paths(&path));
+                }
+                for directory in ["/opt/homebrew/bin", "/usr/local/bin"] {
+                    directories.push(PathBuf::from(directory));
+                }
+            }
+            directories
         };
-        for path in [&ffmpeg, &ffprobe] {
-            let meta = std::fs::metadata(path).map_err(|e| {
-                Error::io(
-                    e,
-                    "missingTool",
-                    "FFmpeg or FFprobe is missing. Keep both tools beside upflow.",
-                )
-            })?;
-            if !meta.is_file() {
+
+        let (ffmpeg, ffprobe) = if let Some(ffmpeg) = settings.ffmpeg_path.clone() {
+            if !is_executable(&ffmpeg) {
                 return Err(Error::new(
                     "missingTool",
                     "Choose a valid FFmpeg executable.",
-                    path.display(),
+                    ffmpeg.display(),
                 ));
             }
-        }
+            let search = directories();
+            let ffprobe = locate_ffprobe(&ffmpeg, &ffprobe_name, &search).ok_or_else(|| {
+                Error::new(
+                    "missingTool",
+                    "FFmpeg or FFprobe is missing. Keep both tools beside upflow.",
+                    "",
+                )
+            })?;
+            (ffmpeg, ffprobe)
+        } else {
+            let search = directories();
+            let ffmpeg = search
+                .iter()
+                .map(|directory| directory.join(&ffmpeg_name))
+                .find(|path| is_executable(path))
+                .ok_or_else(|| {
+                    Error::new(
+                        "missingTool",
+                        "FFmpeg or FFprobe is missing. Keep both tools beside upflow.",
+                        "",
+                    )
+                })?;
+            let ffprobe = locate_ffprobe(&ffmpeg, &ffprobe_name, &search).ok_or_else(|| {
+                Error::new(
+                    "missingTool",
+                    "FFmpeg or FFprobe is missing. Keep both tools beside upflow.",
+                    ffmpeg.display(),
+                )
+            })?;
+            (ffmpeg, ffprobe)
+        };
         Ok(Self { ffmpeg, ffprobe })
+    }
+}
+
+fn locate_ffprobe(
+    ffmpeg: &std::path::Path,
+    name: &str,
+    directories: &[PathBuf],
+) -> Option<PathBuf> {
+    let sibling = ffmpeg.with_file_name(name);
+    if is_executable(&sibling) {
+        return Some(sibling);
+    }
+    directories
+        .iter()
+        .map(|directory| directory.join(name))
+        .find(|path| is_executable(path))
+}
+
+fn is_executable(path: &std::path::Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
     }
 }

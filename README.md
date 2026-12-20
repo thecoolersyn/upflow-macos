@@ -8,7 +8,7 @@
     <a href="https://github.com/Manered/upflow"><img alt="Stars" src="https://img.shields.io/github/stars/Manered/upflow?style=social"></a>
     <a href="https://github.com/Manered/upflow/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/Manered/upflow?color=1f1f1f&label=release"></a>
     <a href="https://github.com/Manered/upflow/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/Manered/upflow/total?color=1f1f1f"></a>
-    <img alt="Platform" src="https://img.shields.io/badge/platform-windows%2011-1f1f1f?logo=windows11">
+    <img alt="Platform" src="https://img.shields.io/badge/platform-macOS%20%7C%20windows%2011-1f1f1f?logo=apple">
     <img alt="Core" src="https://img.shields.io/badge/core-rust-1f1f1f?logo=rust">
     <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-GPL--3.0-1f1f1f"></a>
   </p>
@@ -18,9 +18,13 @@
 
 <p align="center"><img src="upflow.gif" alt="Converting a video in upflow" width="720" /></p>
 
+<p align="center">macOS port of <a href="https://github.com/Manered/upflow">Manere's upflow</a>, with the original git history preserved.</p>
+
 ## The flex
 
-4K at 120 fps goes in, 4K at 120 fps comes out. TikTok keeps every pixel and every frame, no re-encode mush in between. Two-pass H.264 keeps the file size sane, and your GPU does the heavy lifting when it can.
+4K at 120 fps goes in, 4K at 120 fps comes out. TikTok keeps every pixel and every frame, no re-encode mush in between. H.264 keeps the file size sane, and your GPU does the heavy lifting when it can.
+
+On macOS the heavy lifting is Apple VideoToolbox: one hardware-accelerated pass, zero-copy hardware frames from decoder to encoder when the source is 8 bit, and a reserved MP4 index so neither FFmpeg nor the audio patch has to rewrite the media data. On Windows it picks NVIDIA NVENC, AMD AMF or Media Foundation, with a CPU fallback chain for when the GPU misbehaves.
 
 ## The trick
 
@@ -35,20 +39,34 @@ Two silent low-frequency channels pretending to be stereo, hiding in the last fo
 ## Everything else
 
 - **A bitrate per video**, picked from the resolution and frame rate the moment the file lands in the queue. Click it in the row to override
-- **GPU encoding**: NVIDIA, AMD or Media Foundation, with a fallback chain for when the GPU misbehaves
+- **GPU encoding**: VideoToolbox on macOS; NVIDIA, AMD or Media Foundation on Windows, with a fallback chain for when the GPU misbehaves
 - **A queue with memory**: cancelled or interrupted exports continue where they stopped
 
 ## What it isn't
 
 - Not an editor. No trimming, no filters, no export settings to mess with
 - Not an install. It's a folder, delete it and it's gone
-- Not on macOS or Linux, yet
+- Not on Linux, yet
 
 ## Download
 
-Grab the ZIP from the [latest release](https://github.com/Manered/upflow/releases/latest), extract it and open `Upflow.exe`. Opening the exe straight from inside the ZIP isn't a disaster either: upflow notices and walks you through the extraction.
+Grab the ZIP from the [latest release](https://github.com/Manered/upflow/releases/latest). On macOS unzip `Upflow-<version>-macos-arm64.zip`, move `Upflow.app` to Applications and open it. On Windows extract the ZIP and open `Upflow.exe`. Opening the exe straight from inside the ZIP isn't a disaster either: upflow notices and walks you through the extraction.
 
 ## Building from source
+
+### macOS
+
+You need [Rust](https://rustup.rs), [Node.js](https://nodejs.org) 22.12+, Xcode command line tools and [Homebrew](https://brew.sh) for `nasm` and `pkg-config`.
+
+```bash
+brew install nasm pkg-config
+bash scripts/build-media-tools-macos.sh
+bash scripts/package-macos.sh
+```
+
+The app bundle and ZIP land in `release/`. The bundle carries its own static FFmpeg, FFprobe and x264, links VideoToolbox, and looks for tools beside the app first, then in Homebrew and on `PATH`.
+
+### Windows
 
 You need [Rust](https://rustup.rs) with the MSVC toolchain, [Node.js](https://nodejs.org) 22.12+, [MSYS2](https://www.msys2.org) and [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads) with **Desktop development with C++** and a Windows SDK.
 
@@ -83,5 +101,7 @@ upflow/
 ## License
 
 upflow is [GPL-3.0](LICENSE). The bundled FFmpeg and x264 are GPL builds: their sources and licenses ship inside the ZIP and are listed in the [media tools notice](licenses/MEDIA-TOOLS.md).
+
+The original upflow project by Manere lives at [github.com/Manered/upflow](https://github.com/Manered/upflow). This macOS port keeps that repository's history and builds on it.
 
 upflow is an independent project, not affiliated with TikTok. Only upload videos you have the rights to.

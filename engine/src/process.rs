@@ -20,6 +20,12 @@ pub fn command(path: &Path) -> Command {
 }
 
 pub fn spawn(command: &mut Command) -> Result<(Child, ProcessTree), Error> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // every tool gets its own process group so cancellation reaches the whole tree
+        command.as_std_mut().process_group(0);
+    }
     let mut child = command
         .spawn()
         .map_err(|e| Error::io(e, "missingTool", "Could not start FFmpeg or FFprobe."))?;
@@ -65,10 +71,39 @@ pub async fn capture(command: &mut Command, cancel: &CancellationToken) -> Resul
     result
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
+pub struct ProcessTree(Option<u32>);
+
+#[cfg(unix)]
+impl ProcessTree {
+    fn attach(child: &Child) -> io::Result<Self> {
+        Ok(Self(child.id()))
+    }
+
+    fn kill(&mut self) {
+        if let Some(pid) = self.0.take() {
+            unsafe {
+                libc::kill(-(pid as i32), libc::SIGKILL);
+            }
+        }
+    }
+
+    pub fn close(mut self) {
+        self.kill();
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ProcessTree {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 pub struct ProcessTree;
 
-#[cfg(not(windows))]
+#[cfg(not(any(unix, windows)))]
 impl ProcessTree {
     fn attach(_: &Child) -> io::Result<Self> {
         Ok(Self)

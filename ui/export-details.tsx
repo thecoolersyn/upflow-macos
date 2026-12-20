@@ -17,12 +17,14 @@ const encoders: Record<Output["encoder"], string> = {
   h264_nvenc: "GPU (NVIDIA)",
   h264_amf: "GPU (AMD)",
   h264_mf: "GPU (Media Foundation)",
+  h264_videotoolbox: "GPU (VideoToolbox)",
 };
 
 const decoders: Record<Output["decoder"], string> = {
   cpu: "CPU",
   d3d11va: "GPU (Direct3D)",
   cuda: "GPU (NVIDIA)",
+  videotoolbox: "GPU (VideoToolbox)",
 };
 
 export function ExportDetails({ output, onClose, returnFocus }: {

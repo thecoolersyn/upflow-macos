@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod commands;
 
@@ -55,7 +55,7 @@ fn register_notification_identity() {
 }
 
 fn main() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
@@ -96,6 +96,18 @@ fn main() {
             commands::tools_missing,
             commands::latest_release,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("could not start upflow");
+
+    app.run(|handle, event| {
+        if let tauri::RunEvent::ExitRequested { api, .. } = event {
+            let state = handle.state::<Application>();
+            let activity = state.activity.lock().expect("activity lock");
+            if !activity.closing {
+                api.prevent_exit();
+                drop(activity);
+                let _ = handle.emit_to("main", "close-requested", ());
+            }
+        }
+    });
 }
