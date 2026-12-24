@@ -18,7 +18,10 @@ pub use progress::Event;
 pub use settings::{Settings, Theme};
 
 use serde::Serialize;
-use std::{io, path::PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,58 +69,115 @@ impl Tools {
     pub fn locate(settings: &Settings) -> Result<Self, Error> {
         let executable = std::env::current_exe()
             .map_err(|e| Error::io(e, "missingTool", "Could not locate the video tools."))?;
-        let executable_directory = executable.parent().expect("executable has a parent");
+        let directory = executable.parent().expect("executable has a parent");
+        #[cfg(all(target_os = "linux", debug_assertions))]
+        if !directory.join("ffmpeg").exists() && !directory.join("ffprobe").exists() {
+            let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("../media-tools-linux/bin");
+            if built.is_dir() {
+                return Self::from_directory(settings, &built);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let mut directories = vec![directory.to_owned()];
+            if let Some(contents) = directory.parent() {
+                directories.push(contents.join("Resources"));
+            }
+            if let Some(path) = std::env::var_os("PATH") {
+                directories.extend(std::env::split_paths(&path));
+            }
+            for homebrew in ["/opt/homebrew/bin", "/usr/local/bin"] {
+                directories.push(PathBuf::from(homebrew));
+            }
+            return Self::from_directories(settings, directory, &directories);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Self::from_directory(settings, directory)
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn from_directory(settings: &Settings, executable_directory: &Path) -> Result<Self, Error> {
+        let suffix = std::env::consts::EXE_SUFFIX;
+        let ffmpeg = settings
+            .ffmpeg_path
+            .clone()
+            .unwrap_or_else(|| executable_directory.join(format!("ffmpeg{suffix}")));
+        let sibling = ffmpeg.with_file_name(format!("ffprobe{suffix}"));
+        let ffprobe = if sibling.is_file() {
+            sibling
+        } else {
+            executable_directory.join(format!("ffprobe{suffix}"))
+        };
+        for path in [&ffmpeg, &ffprobe] {
+            let meta = std::fs::metadata(path).map_err(|e| {
+                Error::io(
+                    e,
+                    "missingTool",
+                    "FFmpeg or FFprobe is missing. Keep both tools beside upflow.",
+                )
+            })?;
+            if !is_executable(&meta) {
+                return Err(Error::new(
+                    "missingTool",
+                    "Make sure FFmpeg and FFprobe are executable files.",
+                    path.display(),
+                ));
+            }
+        }
+        Ok(Self { ffmpeg, ffprobe })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn from_directories(
+        settings: &Settings,
+        executable_directory: &Path,
+        directories: &[PathBuf],
+    ) -> Result<Self, Error> {
         let suffix = std::env::consts::EXE_SUFFIX;
         let ffmpeg_name = format!("ffmpeg{suffix}");
         let ffprobe_name = format!("ffprobe{suffix}");
-        let directories = || {
-            let mut directories = vec![executable_directory.to_owned()];
-            #[cfg(target_os = "macos")]
-            {
-                if let Some(contents) = executable_directory.parent() {
-                    directories.push(contents.join("Resources"));
-                }
-                if let Some(path) = std::env::var_os("PATH") {
-                    directories.extend(std::env::split_paths(&path));
-                }
-                for directory in ["/opt/homebrew/bin", "/usr/local/bin"] {
-                    directories.push(PathBuf::from(directory));
-                }
-            }
-            directories
-        };
-
         let (ffmpeg, ffprobe) = if let Some(ffmpeg) = settings.ffmpeg_path.clone() {
-            if !is_executable(&ffmpeg) {
+            let meta = std::fs::metadata(&ffmpeg).map_err(|e| {
+                Error::io(
+                    e,
+                    "missingTool",
+                    "FFmpeg or FFprobe is missing. Keep both tools beside upflow.",
+                )
+            })?;
+            if !is_executable(&meta) {
                 return Err(Error::new(
                     "missingTool",
                     "Choose a valid FFmpeg executable.",
                     ffmpeg.display(),
                 ));
             }
-            let search = directories();
-            let ffprobe = locate_ffprobe(&ffmpeg, &ffprobe_name, &search).ok_or_else(|| {
+            let ffprobe = locate_ffprobe(&ffmpeg, &ffprobe_name, directories).ok_or_else(|| {
                 Error::new(
                     "missingTool",
                     "FFmpeg or FFprobe is missing. Keep both tools beside upflow.",
-                    "",
+                    executable_directory.display(),
                 )
             })?;
             (ffmpeg, ffprobe)
         } else {
-            let search = directories();
-            let ffmpeg = search
+            let ffmpeg = directories
                 .iter()
                 .map(|directory| directory.join(&ffmpeg_name))
-                .find(|path| is_executable(path))
+                .find(|path| {
+                    std::fs::metadata(path)
+                        .map(|meta| is_executable(&meta))
+                        .unwrap_or(false)
+                })
                 .ok_or_else(|| {
                     Error::new(
                         "missingTool",
                         "FFmpeg or FFprobe is missing. Keep both tools beside upflow.",
-                        "",
+                        executable_directory.display(),
                     )
                 })?;
-            let ffprobe = locate_ffprobe(&ffmpeg, &ffprobe_name, &search).ok_or_else(|| {
+            let ffprobe = locate_ffprobe(&ffmpeg, &ffprobe_name, directories).ok_or_else(|| {
                 Error::new(
                     "missingTool",
                     "FFmpeg or FFprobe is missing. Keep both tools beside upflow.",
@@ -130,35 +190,78 @@ impl Tools {
     }
 }
 
-fn locate_ffprobe(
-    ffmpeg: &std::path::Path,
-    name: &str,
-    directories: &[PathBuf],
-) -> Option<PathBuf> {
+#[cfg(target_os = "macos")]
+fn locate_ffprobe(ffmpeg: &Path, name: &str, directories: &[PathBuf]) -> Option<PathBuf> {
+    let executable = |path: &Path| {
+        std::fs::metadata(path)
+            .map(|meta| is_executable(&meta))
+            .unwrap_or(false)
+    };
     let sibling = ffmpeg.with_file_name(name);
-    if is_executable(&sibling) {
+    if executable(&sibling) {
         return Some(sibling);
     }
     directories
         .iter()
         .map(|directory| directory.join(name))
-        .find(|path| is_executable(path))
+        .find(|path| executable(path))
 }
 
-fn is_executable(path: &std::path::Path) -> bool {
-    let Ok(metadata) = std::fs::metadata(path) else {
-        return false;
-    };
-    if !metadata.is_file() {
-        return false;
-    }
+fn is_executable(meta: &std::fs::Metadata) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
+        if meta.permissions().mode() & 0o111 == 0 {
+            return false;
+        }
     }
-    #[cfg(not(unix))]
-    {
-        true
+    meta.is_file()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn linux_requires_executable_tools_and_prefers_a_matching_probe() {
+        let bundled = tempfile::tempdir().unwrap();
+        let custom = tempfile::tempdir().unwrap();
+        let tool = |dir: &Path, name: &str| {
+            let path = dir.join(name);
+            fs::write(&path, "#!/bin/sh\n").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        let mut settings = Settings::default();
+        let ffmpeg = tool(bundled.path(), "ffmpeg");
+        assert!(Tools::from_directory(&settings, bundled.path()).is_err());
+        let ffprobe = tool(bundled.path(), "ffprobe");
+        let tools = Tools::from_directory(&settings, bundled.path()).unwrap();
+        assert_eq!(tools.ffmpeg, ffmpeg);
+        assert_eq!(tools.ffprobe, ffprobe);
+
+        let selected = tool(custom.path(), "custom ffmpeg");
+        settings.ffmpeg_path = Some(selected.clone());
+        let tools = Tools::from_directory(&settings, bundled.path()).unwrap();
+        assert_eq!(tools.ffmpeg, selected);
+        assert_eq!(tools.ffprobe, ffprobe);
+        let sibling = tool(custom.path(), "ffprobe");
+        assert_eq!(
+            Tools::from_directory(&settings, bundled.path())
+                .unwrap()
+                .ffprobe,
+            sibling
+        );
+
+        fs::set_permissions(&selected, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(Tools::from_directory(&settings, bundled.path()).is_err());
+        assert_eq!(
+            settings
+                .save(&custom.path().join("settings.json"))
+                .unwrap_err()
+                .code,
+            "missingTool"
+        );
     }
 }

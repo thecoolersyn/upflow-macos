@@ -8,7 +8,6 @@ import { Button, closeAndFocus } from "./components";
 const patchMessages: Record<AudioPatch, string> = {
   applied: "Applied",
   noAudio: "No audio",
-  needsStereo: "Needs 48 kHz stereo",
   tooShort: "Audio too short",
 };
 
@@ -17,6 +16,7 @@ const encoders: Record<Output["encoder"], string> = {
   h264_nvenc: "GPU (NVIDIA)",
   h264_amf: "GPU (AMD)",
   h264_mf: "GPU (Media Foundation)",
+  h264_vaapi: "GPU (VA-API)",
   h264_videotoolbox: "GPU (VideoToolbox)",
 };
 
@@ -24,8 +24,14 @@ const decoders: Record<Output["decoder"], string> = {
   cpu: "CPU",
   d3d11va: "GPU (Direct3D)",
   cuda: "GPU (NVIDIA)",
+  vaapi: "GPU (VA-API)",
   videotoolbox: "GPU (VideoToolbox)",
 };
+
+function audioSummary(output: Output) {
+  if (output.audioPatch === "noAudio") return "No audio";
+  return output.audioCopied ? "Copied" : "AAC-LC, 48 kHz stereo";
+}
 
 export function ExportDetails({ output, onClose, returnFocus }: {
   output: Output;
@@ -56,6 +62,7 @@ export function ExportDetails({ output, onClose, returnFocus }: {
               <div><dt>Encoding</dt><dd>{encoders[output.encoder]}</dd></div>
               <div><dt>Decoding</dt><dd>{decoders[output.decoder]}</dd></div>
               <div><dt>File size</dt><dd>{sizeLabel(output.size)}</dd></div>
+              <div><dt>Audio</dt><dd>{audioSummary(output)}</dd></div>
               <div><dt>Audio patch</dt><dd>{patchMessages[output.audioPatch]}</dd></div>
             </dl>
           </div>

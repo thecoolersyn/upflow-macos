@@ -9,17 +9,22 @@ use tokio_util::sync::CancellationToken;
 
 #[cfg(windows)]
 const HARDWARE_DECODERS: [&str; 2] = ["d3d11va", "cuda"];
+#[cfg(target_os = "linux")]
+const HARDWARE_DECODERS: [&str; 2] = ["vaapi", "cuda"];
 #[cfg(target_os = "macos")]
 const HARDWARE_DECODERS: [&str; 1] = ["videotoolbox"];
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 const HARDWARE_DECODERS: [&str; 0] = [];
 
-#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Copy)]
 pub(crate) enum GpuEncoder {
     Nvenc,
     Amf,
+    #[cfg(windows)]
     MediaFoundation,
+    #[cfg(target_os = "linux")]
+    Vaapi,
+    #[cfg(target_os = "macos")]
     VideoToolbox,
 }
 
@@ -28,7 +33,11 @@ impl GpuEncoder {
         match self {
             Self::Nvenc => "h264_nvenc",
             Self::Amf => "h264_amf",
+            #[cfg(windows)]
             Self::MediaFoundation => "h264_mf",
+            #[cfg(target_os = "linux")]
+            Self::Vaapi => "h264_vaapi",
+            #[cfg(target_os = "macos")]
             Self::VideoToolbox => "h264_videotoolbox",
         }
     }
@@ -37,11 +46,13 @@ impl GpuEncoder {
         command.args(["-c:v", self.name()]);
         match self {
             Self::Nvenc => {
+                // NVENC can require a higher level for its rate control and
+                // reference frames. Validate the minimum on the finished MP4.
                 command.args([
                     "-profile:v",
                     "high",
                     "-level:v",
-                    level,
+                    "auto",
                     "-pix_fmt",
                     if hardware_frames { "cuda" } else { "yuv420p" },
                     "-preset",
@@ -81,6 +92,7 @@ impl GpuEncoder {
                     "0",
                 ]);
             }
+            #[cfg(windows)]
             Self::MediaFoundation => {
                 command.args([
                     "-hw_encoding",
@@ -97,6 +109,21 @@ impl GpuEncoder {
                     "2",
                 ]);
             }
+            #[cfg(target_os = "linux")]
+            Self::Vaapi => {
+                // FFmpeg names whole levels "4" and "5" here, not "4.0" and "5.0".
+                command.args([
+                    "-profile:v",
+                    "high",
+                    "-level:v",
+                    &level.replace('.', ""),
+                    "-pix_fmt",
+                    "vaapi",
+                    "-bf",
+                    "3",
+                ]);
+            }
+            #[cfg(target_os = "macos")]
             Self::VideoToolbox => {
                 // the Apple media engine takes hardware frames straight from the decoder
                 // when the source is 8 bit, everything else is uploaded as nv12
@@ -114,6 +141,14 @@ impl GpuEncoder {
                     command.args(["-pix_fmt", "nv12"]);
                 }
             }
+        }
+    }
+
+    pub(crate) fn uses_vaapi(self) -> bool {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::Vaapi => true,
+            _ => false,
         }
     }
 }
@@ -134,7 +169,7 @@ impl Acceleration {
             decoders: Vec::new(),
             encoders: Vec::new(),
         };
-        if !cfg!(any(windows, target_os = "macos")) {
+        if !cfg!(any(windows, target_os = "linux", target_os = "macos")) {
             return Ok(acceleration);
         }
         if settings.gpu_decoding
@@ -152,18 +187,18 @@ impl Acceleration {
         }
         if settings.gpu_encoding {
             let list = ffmpeg_list(&tools.ffmpeg, "-encoders", cancel).await?;
-            let candidates: &[GpuEncoder] = if cfg!(windows) {
-                &[
-                    GpuEncoder::Nvenc,
-                    GpuEncoder::Amf,
-                    GpuEncoder::MediaFoundation,
-                ]
-            } else {
-                &[GpuEncoder::VideoToolbox]
-            };
+            let candidates = [
+                GpuEncoder::Nvenc,
+                GpuEncoder::Amf,
+                #[cfg(windows)]
+                GpuEncoder::MediaFoundation,
+                #[cfg(target_os = "linux")]
+                GpuEncoder::Vaapi,
+                #[cfg(target_os = "macos")]
+                GpuEncoder::VideoToolbox,
+            ];
             acceleration.encoders = candidates
-                .iter()
-                .copied()
+                .into_iter()
                 .filter(|encoder| {
                     list.lines()
                         .any(|line| line.split_ascii_whitespace().nth(1) == Some(encoder.name()))

@@ -66,4 +66,12 @@ output_directory_path=$(mkdir -p "$output_directory" && cd "$output_directory" &
 archive_path="$output_directory_path/Upflow-$version-macos-$architecture.zip"
 rm -f "$archive_path"
 (cd "$(dirname "$application")" && zip -qr -X "$archive_path" "$(basename "$application")")
-printf '%s\n' "$archive_path"
+
+dmg_path="$output_directory_path/Upflow-$version-macos-$architecture.dmg"
+rm -f "$dmg_path"
+dmg_root=$(mktemp -d)
+ditto "$application" "$dmg_root/Upflow.app"
+ln -s /Applications "$dmg_root/Applications"
+hdiutil create -volname "Upflow" -srcfolder "$dmg_root" -ov -format UDZO "$dmg_path"
+rm -rf "$dmg_root"
+printf '%s\n%s\n' "$archive_path" "$dmg_path"

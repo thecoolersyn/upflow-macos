@@ -1,11 +1,17 @@
 import { FolderOutput, RefreshCw } from "lucide-react";
-import { isMac } from "./api";
+import { isMac, isWindows } from "./api";
 import { Button } from "./components";
 
 const windowsSteps = [
   "Right-click the ZIP and choose “Extract All…”.",
   "Open the new Upflow folder.",
   "Double-click Upflow.exe in there.",
+];
+
+const linuxSteps = [
+  "Extract the .tar.gz archive.",
+  "Open the new Upflow folder.",
+  "Run ./upflow from that folder.",
 ];
 
 const macSteps = [
@@ -15,7 +21,7 @@ const macSteps = [
 ];
 
 export function ExtractScreen({ onCheck }: { onCheck?: () => void }) {
-  const steps = isMac ? macSteps : windowsSteps;
+  const steps = isMac ? macSteps : isWindows ? windowsSteps : linuxSteps;
   return (
     <main className="extract">
       <div className="extract-card">
@@ -26,7 +32,9 @@ export function ExtractScreen({ onCheck }: { onCheck?: () => void }) {
         <p className="extract-copy">
           {isMac
             ? "upflow needs FFmpeg and FFprobe to convert videos."
-            : "Windows only pulled Upflow.exe out of the ZIP, so the tools it needs are still inside."}
+            : isWindows
+              ? "Windows only pulled Upflow.exe out of the ZIP, so the tools it needs are still inside."
+              : "Keep ffmpeg and ffprobe beside upflow and make sure all three files have permission to run."}
         </p>
         <ol className="extract-steps">
           {steps.map((step, index) => (
